@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::path::Path;
 
 use comfy_table::Cell;
 use regex::Regex;
@@ -17,6 +18,7 @@ use crate::container::Inject;
 use crate::db::DatabaseManager;
 use crate::db::seeders::{Seeders, SeedersInternals as _};
 use crate::str::Str;
+use crate::time::SignedDuration;
 use crate::{ErrorContext as _, Result};
 
 pub(crate) fn register(commands: &mut Commands) {
@@ -58,11 +60,20 @@ impl Make {
             (Some(table), _) => Stub::Alter(table),
             (None, None) => Stub::guess(&name),
         };
-        let path = format!(
-            "database/migrations/{}_{name}.rs",
-            crate::now().strftime("%Y_%m_%d_%H%M%S")
-        );
-        let file = crate::config().app.base_path.join(&path);
+        let base = &crate::config().app.base_path;
+        let mut time = crate::now();
+        let path = loop {
+            let prefix = time.strftime("%Y_%m_%d_%H%M%S").to_string();
+            let path = format!("database/migrations/{prefix}_{name}.rs");
+            // A file with this exact name stays in the path, so the write below refuses to replace it.
+            if !prefix_is_taken(&base.join("database/migrations"), &prefix) || base.join(&path).exists() {
+                break path;
+            }
+            time = time
+                .checked_add(SignedDuration::from_secs(1))
+                .context("failed to find a free migration timestamp")?;
+        };
+        let file = base.join(&path);
         let write = || {
             fs::create_dir_all(file.parent().expect("the path has a directory"))?;
             OpenOptions::new()
@@ -75,6 +86,17 @@ impl Make {
         console.success(format!("Migration created at `{path}`."));
         Ok(())
     }
+}
+
+/// Whether a file in `directory` starts with `prefix`, so a new migration with it would run in name order
+/// instead of creation order.
+fn prefix_is_taken(directory: &Path, prefix: &str) -> bool {
+    let prefix = format!("{prefix}_");
+    fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
 }
 
 /// The migration `make:migration` writes, from the table it creates or changes.

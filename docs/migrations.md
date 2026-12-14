@@ -29,7 +29,7 @@ Each migration is a Rust file in `database/migrations` that changes your schema 
 <a name="generating-migrations"></a>
 ## Generating migrations
 
-You may use the `make:migration` command to generate a migration. It writes a file in `database/migrations` whose name starts with the current UTC time, so your migrations run in the order you create them:
+You may use the `make:migration` command to generate a migration. It writes a file in `database/migrations` whose name starts with the current UTC time, so your migrations run in the order you create them, even when you create two in the same second:
 
 ```shell
 laravel make:migration create_posts_table

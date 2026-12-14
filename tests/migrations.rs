@@ -115,6 +115,37 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn make_migration_moves_the_prefix_past_seconds_other_migrations_have() -> laravel::Result<()> {
+    let root = TempDir::new("make-migration-order");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .create();
+    app.travel_to("2026-10-27T14:30:05Z".parse::<Timestamp>()?);
+    root.write(
+        "database/migrations/2026_10_27_143006_create_users_table.rs",
+        "// existing",
+    );
+
+    for name in ["create_posts_table", "add_slug_to_posts_table"] {
+        app.command(&format!("make:migration {name}")).await.assert_successful();
+    }
+
+    let mut files: Vec<_> = std::fs::read_dir(root.join("database/migrations"))?
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<_, _>>()?;
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            "2026_10_27_143005_create_posts_table.rs",
+            "2026_10_27_143006_create_users_table.rs",
+            "2026_10_27_143007_add_slug_to_posts_table.rs",
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn make_migration_guesses_the_table_from_the_name_unless_an_option_names_it() -> laravel::Result<()> {
     const CREATE_POSTS: &str = r#"use laravel::db::Transaction;
 
@@ -145,7 +176,7 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .create();
     app.travel_to("2026-10-27T14:30:05Z".parse::<Timestamp>()?);
 
-    for (command, name, migration) in [
+    for (index, (command, name, migration)) in [
         ("make:migration create_posts", "create_posts", CREATE_POSTS),
         (
             "make:migration add_slug_to_posts_table",
@@ -170,10 +201,14 @@ pub async fn migrate(_tx: &mut Transaction<'_>) -> laravel::Result<()> {
             "create_articles_table",
             ALTER_POSTS,
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         app.command(command).await.assert_successful();
 
-        let path = root.join(format!("database/migrations/2026_10_27_143005_{name}.rs"));
+        // Each migration lands one second after the one before it.
+        let path = root.join(format!("database/migrations/2026_10_27_1430{:02}_{name}.rs", 5 + index));
         assert_eq!(std::fs::read_to_string(path)?, migration, "{command}");
     }
     app.command("make:migration import_posts --table=posts --create=articles")
